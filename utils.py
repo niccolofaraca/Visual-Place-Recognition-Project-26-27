@@ -4,6 +4,8 @@ import random
 
 import numpy as np
 import torch
+import torch.nn.functional as F
+from PIL.DdsImagePlugin import item3
 
 
 def seed_everything(seed):
@@ -22,9 +24,26 @@ def seed_everything(seed):
 
 def contrastive_loss(descriptors, labels, margin=0.5):
     """TODO: implement the project's contrastive objective and return a scalar loss."""
-    raise NotImplementedError(
-        "Students should implement the contrastive loss using descriptors, labels, and margin."
-    )
+
+    f_bar = F.normalize(descriptors.float(), p=2, dim=1)
+
+    dist_matrix = torch.cdist(f_bar, f_bar, p=2)
+    valid_pairs = ~torch.eye(labels.size(0), dtype=torch.bool, device=descriptors.device)
+
+    Y = labels.unsqueeze(1) == labels.unsqueeze(0)
+    pos_mask = Y & valid_pairs
+    neg_mask = (~Y) & valid_pairs
+
+    pos_loss = 0.5 * (dist_matrix[pos_mask] ** 2)
+    neg_loss = 0.5 * (F.relu(margin - dist_matrix[neg_mask]) ** 2)
+
+    active_negatives = (dist_matrix[neg_mask] < margin).sum()
+    num_active = pos_mask.sum() + active_negatives
+
+    if num_active == 0:
+        return (pos_loss.sum() + neg_loss.sum()) * 0.0
+
+    return (pos_loss.sum() + neg_loss.sum()) / num_active
 
 
 def save_checkpoint(path, model, optimizer, scaler, epoch, best_recall, args):
