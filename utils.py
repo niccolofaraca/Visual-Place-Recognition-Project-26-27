@@ -27,17 +27,17 @@ def contrastive_loss(descriptors, labels, margin=0.5):
 
     f_bar = F.normalize(descriptors.float(), p=2, dim=1)
 
-    dist_matrix = torch.cdist(f_bar, f_bar, p=2)
+    sim_matrix = f_bar @ f_bar.T
     valid_pairs = ~torch.eye(labels.size(0), dtype=torch.bool, device=descriptors.device)
 
-    Y = labels.unsqueeze(1) == labels.unsqueeze(0)
-    pos_mask = Y & valid_pairs
-    neg_mask = (~Y) & valid_pairs
+    same_place = labels.unsqueeze(1) == labels.unsqueeze(0)
+    pos_mask = same_place & valid_pairs
+    neg_mask = (~same_place) & valid_pairs
 
-    pos_loss = 0.5 * (dist_matrix[pos_mask] ** 2)
-    neg_loss = 0.5 * (F.relu(margin - dist_matrix[neg_mask]) ** 2)
+    pos_loss = 1.0 - sim_matrix[pos_mask]
+    neg_loss = F.relu(sim_matrix[neg_mask] - margin)
 
-    active_negatives = (dist_matrix[neg_mask] < margin).sum()
+    active_negatives = (sim_matrix[neg_mask] > margin).sum()
     num_active = pos_mask.sum() + active_negatives
 
     if num_active == 0:
