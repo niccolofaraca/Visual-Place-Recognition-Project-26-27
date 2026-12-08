@@ -92,10 +92,11 @@ def train(args, device):
     )
 
     model = ResNetDescriptor(
-        "gem",
+        aggregation=args.aggregation,
         pretrained=args.resume is None,
         backbone_training=args.backbone_training,
         backbone_name=args.backbone,
+        truncate=args.truncate,
     ).to(device)
     optimizer = torch.optim.SGD(
         (parameter for parameter in model.parameters() if parameter.requires_grad),
@@ -110,8 +111,12 @@ def train(args, device):
         checkpoint = torch.load(args.resume, map_location=device, weights_only=False)
         if checkpoint.get("backbone_training") != args.backbone_training:
             raise ValueError("Resume checkpoint backbone mode does not match --backbone-training.")
-        if checkpoint.get("backbone", "resnet50") != args.backbone:
+        if checkpoint.get("backbone") != args.backbone:
             raise ValueError("Resume checkpoint architecture does not match --backbone.")
+        if checkpoint.get("aggregation") != args.aggregation:
+            raise ValueError("Resume checkpoint aggregation does not match --aggregation.")
+        if checkpoint.get("truncate") != args.truncate:
+            raise ValueError("Resume checkpoint truncate does not match --truncate.")
         if checkpoint.get("similarity_margin") != args.similarity_margin:
             raise ValueError("Resume checkpoint similarity margin does not match --similarity-margin.")
         saved_config = checkpoint.get("training_config")
@@ -231,6 +236,8 @@ def train(args, device):
             {
                 "backbone_training": args.backbone_training,
                 "backbone": args.backbone,
+                "aggregation": args.aggregation,
+                "truncate": args.truncate,
                 "similarity_margin": args.similarity_margin,
                 "training_args": {
                     "epochs": args.epochs,

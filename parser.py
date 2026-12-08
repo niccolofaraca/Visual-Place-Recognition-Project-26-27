@@ -10,7 +10,9 @@ def parse_args(argv=None):
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--mode", choices=("evaluate", "train"), required=True)
-    parser.add_argument("--backbone", choices=("resnet18", "resnet50"), default="resnet50")
+    parser.add_argument("--backbone", choices=("resnet18", "resnet50"), default="resnet18")
+    parser.add_argument("--aggregation", choices=("avg", "gem"), default="gem", help="feature aggregation strategy",)
+    parser.add_argument("--truncate", action="store_true", help="truncate the ResNet backbone at conv4_x (layer3) to reduce output feature dimension",)
     parser.add_argument("--data-root", type=Path, default=Path("data"))
     parser.add_argument("--train-dir", type=Path, default=Path("data/gsv_xs/train"))
     parser.add_argument("--checkpoint", type=Path, help="trained checkpoint to evaluate")
@@ -18,7 +20,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("artifacts/resnet50_gem"),
+        default=Path("artifacts"),
     )
     parser.add_argument("--positive-dist-threshold", type=float, default=25.0)
     parser.add_argument("--eval-batch-size", type=int, default=64)

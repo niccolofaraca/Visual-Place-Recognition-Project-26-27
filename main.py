@@ -30,6 +30,10 @@ def _validate_args(args):
         raise ValueError("--checkpoint is for evaluation; use --resume when training.")
     if args.mode == "evaluate" and args.resume is not None:
         raise ValueError("--resume is only valid with --mode train.")
+    if args.mode == "train" and args.aggregation == "avg" and args.backbone_training == "frozen":
+        raise ValueError("Cannot train a frozen backbone with GAP: the model has no trainable parameters.")
+
+
 
 
 def _write_results(path, results):
@@ -54,6 +58,12 @@ def main(argv=None):
         if args.checkpoint
         else None
     )
+    if checkpoint is not None:
+        required_keys = {"backbone", "backbone_training", "aggregation", "truncate", "model_state_dict"}
+
+        if not required_keys.issubset(checkpoint):
+            raise ValueError("The checkpoint is missing model or backbone metadata.")
+
     backbone_name = checkpoint.get("backbone", args.backbone) if checkpoint else args.backbone
     models_to_evaluate = [
         (
@@ -63,22 +73,28 @@ def main(argv=None):
                 pretrained=True,
                 backbone_training="frozen",
                 backbone_name=backbone_name,
+                truncate=False,
             ).to(device),
         )
     ]
     if checkpoint is not None:
-        if "backbone_training" not in checkpoint or "model_state_dict" not in checkpoint:
-            raise ValueError("The checkpoint is missing model or backbone metadata.")
         tuned = ResNetDescriptor(
-            "gem",
+            aggregation=checkpoint["aggregation"],
             backbone_training=checkpoint["backbone_training"],
             backbone_name=backbone_name,
+            truncate=checkpoint["truncate"],
         ).to(device)
         tuned.load_state_dict(checkpoint["model_state_dict"])
+        aggregation_name = (
+            "GAP" if checkpoint["aggregation"] == "avg"
+            else checkpoint["aggregation"].upper()
+        )
+        truncate_name = ("truncated" if checkpoint["truncate"] else "untruncated")
+
         models_to_evaluate.append(
             (
-                f"GSV-XS {backbone_name} + GeM "
-                f"({checkpoint['backbone_training']} backbone)",
+                f"GSV-XS {backbone_name} + {aggregation_name} "
+                f"({checkpoint['backbone_training']} {truncate_name} backbone)",
                 tuned,
             )
         )

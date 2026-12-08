@@ -1,5 +1,3 @@
-"""ResNet descriptor scaffold with GeM or average pooling."""
-
 import torch
 import torch.nn.functional as F
 from torchvision import models
@@ -12,6 +10,7 @@ class ResNetDescriptor(torch.nn.Module):
         pretrained=False,
         backbone_training="full",
         backbone_name="resnet50",
+        truncate=False,
     ):
         super().__init__()
         if backbone_training not in {"frozen", "full"}:
@@ -22,11 +21,11 @@ class ResNetDescriptor(torch.nn.Module):
         if backbone_name == "resnet50":
             weights = models.ResNet50_Weights.IMAGENET1K_V2 if pretrained else None
             resnet = models.resnet50(weights=weights)
-            self.output_dim = 1024
+            self.output_dim = 1024 if truncate else 2048
         elif backbone_name == "resnet18":
             weights = models.ResNet18_Weights.DEFAULT if pretrained else None
             resnet = models.resnet18(weights=weights)
-            self.output_dim = 256
+            self.output_dim = 256 if truncate else 512
         else:
             raise ValueError(f"Unsupported backbone: {backbone_name}")
 
@@ -34,6 +33,7 @@ class ResNetDescriptor(torch.nn.Module):
         self.backbone_name = backbone_name
         self.backbone = resnet
         self.aggregation = aggregation
+        self.truncate = truncate
         for parameter in self.backbone.parameters():
             parameter.requires_grad_(backbone_training == "full")
 
@@ -44,9 +44,20 @@ class ResNetDescriptor(torch.nn.Module):
 
     def extract_features(self, images):
         """Return the required spatial feature map from the ResNet backbone."""
-        raise NotImplementedError(
-            "Implement the required ResNet truncation and return its feature map."
-        )
+        x = self.backbone.conv1(images)
+        x = self.backbone.bn1(x)
+        x = self.backbone.relu(x)
+        x = self.backbone.maxpool(x)
+
+        x = self.backbone.layer1(x)
+        x = self.backbone.layer2(x)
+        x = self.backbone.layer3(x)
+
+        if not self.truncate:
+            x = self.backbone.layer4(x)
+
+        return x
+
 
     def pool_features(self, features):
         """Aggregate a spatial feature map into one vector per image."""
