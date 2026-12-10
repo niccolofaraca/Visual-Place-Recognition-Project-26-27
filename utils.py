@@ -5,7 +5,6 @@ import random
 import numpy as np
 import torch
 import torch.nn.functional as F
-from PIL.DdsImagePlugin import item3
 
 
 def seed_everything(seed):
@@ -23,7 +22,7 @@ def seed_everything(seed):
     torch.backends.cudnn.benchmark = False
 
 def contrastive_loss(descriptors, labels, margin=0.5):
-    """TODO: implement the project's contrastive objective and return a scalar loss."""
+    """Uses the cosine similarity and the active negative pairs margin, returning a scalar loss."""
 
     f_bar = F.normalize(descriptors.float(), p=2, dim=1)
 
@@ -34,7 +33,7 @@ def contrastive_loss(descriptors, labels, margin=0.5):
     pos_mask = same_place & valid_pairs
     neg_mask = (~same_place) & valid_pairs
 
-    pos_loss = 1.0 - sim_matrix[pos_mask]
+    pos_loss = F.relu(1.0 - sim_matrix[pos_mask])
     neg_loss = F.relu(sim_matrix[neg_mask] - margin)
 
     active_negatives = (sim_matrix[neg_mask] > margin).sum()
