@@ -1,6 +1,7 @@
 import torch
 import torch.nn.functional as F
 from torchvision import models
+from netvlad import NetVLAD
 
 
 class ResNetDescriptor(torch.nn.Module):
@@ -15,7 +16,7 @@ class ResNetDescriptor(torch.nn.Module):
         super().__init__()
         if backbone_training not in {"frozen", "full"}:
             raise ValueError(f"Unsupported backbone training mode: {backbone_training}")
-        if aggregation not in {"gem", "avg"}:
+        if aggregation not in {"gem", "avg", "netvlad"}:
             raise ValueError(f"Unsupported aggregation: {aggregation}")
 
         if backbone_name == "resnet50":
@@ -28,6 +29,11 @@ class ResNetDescriptor(torch.nn.Module):
             self.output_dim = 256 if truncate else 512
         else:
             raise ValueError(f"Unsupported backbone: {backbone_name}")
+
+        if aggregation == "netvlad":
+            self.netvlad = NetVLAD(dim=self.output_dim, num_clusters=64)
+            # NetVLAD outputs K * features size
+            self.output_dim = 64 * self.output_dim
 
         self.backbone_training = backbone_training
         self.backbone_name = backbone_name
@@ -63,6 +69,8 @@ class ResNetDescriptor(torch.nn.Module):
         """Aggregate a spatial feature map into one vector per image."""
         if self.aggregation == "avg":
             return F.adaptive_avg_pool2d(features, 1)
+        elif self.aggregation == "netvlad":
+            return self.netvlad(features)
         return self.gem_pool(features)
 
     def gem_pool(self, features):
