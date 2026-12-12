@@ -2,6 +2,8 @@ import torch
 import torch.nn.functional as F
 from torchvision import models
 
+from models.gem import GeM
+
 
 class ResNetDescriptor(torch.nn.Module):
     def __init__(
@@ -34,8 +36,16 @@ class ResNetDescriptor(torch.nn.Module):
         self.backbone = resnet
         self.aggregation = aggregation
         self.truncate = truncate
+        self.gem = GeM(p=3.0, eps=1e-6, flatten=False) if aggregation == "gem" else None
         for parameter in self.backbone.parameters():
             parameter.requires_grad_(backbone_training == "full")
+
+    @property
+    def p(self):
+        """Return the learnable GeM pooling exponent when using GeM aggregation."""
+        if self.gem is None:
+            raise AttributeError("Parameter 'p' is only available when aggregation='gem'.")
+        return self.gem.p
 
     def forward(self, images):
         features = self.extract_features(images)
@@ -66,8 +76,11 @@ class ResNetDescriptor(torch.nn.Module):
         return self.gem_pool(features)
 
     def gem_pool(self, features):
-        """TODO: implement GeM pooling and return shape [batch, channels, 1, 1]."""
-        raise NotImplementedError("Students should implement GeM pooling.")
+        """Use GeM pooling and return shape [batch, channels, 1, 1]."""
+        if self.gem is None:
+            raise ValueError("GeM pooling requires aggregation='gem'.")
+        return self.gem(features)
+
 
     def train(self, mode=True):
         super().train(mode)

@@ -1,164 +1,245 @@
-"""Tests for ResNet feature extraction and descriptor generation."""
+"""Pytest unit tests for ResNet feature extraction, descriptor generation, and GeM pooling."""
 
+import pytest
 import torch
+import torch.nn.functional as F
+
 from models import ResNetDescriptor
 
-model = ResNetDescriptor(
-    aggregation="avg",
-    pretrained=True,
-    backbone_training="frozen",
-    backbone_name="resnet18",
-    truncate=False
-)
 
-model.eval()
-
-images = torch.rand(2, 3, 224, 224)
-
-print("Input shape:", images.shape)
-
-"""Since we are testing the network without training it, we do not need to compute gradients."""
-
-with torch.no_grad():
-    features = model.extract_features(images)
-
-print("Feature map shape:", features.shape)
-assert features.shape == (2, 512, 7, 7), "Incorrect feature map shape"
-
-with torch.no_grad():
-    pooled = model.pool_features(features)
-
-print("Pooled features shape:", pooled.shape)
-
-assert pooled.shape == (2, 512, 1, 1), "Incorrect pooled shape"
-
-with torch.no_grad():
-    descriptors = model(images)
-
-print("Descriptor shape:", descriptors.shape)
-
-assert descriptors.shape == (2, 512), "Incorrect descriptor shape"
-
-norms = torch.norm(descriptors, p=2, dim=1)
-
-print("Descriptor L2 norms:", norms)
-
-assert torch.allclose(norms, torch.ones_like(norms), atol=1e-6), \
-    "Descriptors are not L2-normalized"
+@pytest.fixture(scope="module")
+def images():
+    torch.manual_seed(42)
+    return torch.rand(2, 3, 224, 224)
 
 
+def test_full_avg_shapes_and_normalization(images):
+    model = ResNetDescriptor(
+        aggregation="avg",
+        pretrained=True,
+        backbone_training="frozen",
+        backbone_name="resnet18",
+        truncate=False,
+    )
+    model.eval()
 
-print("\nTesting truncated ResNet18")
+    with torch.no_grad():
+        features = model.extract_features(images)
+        pooled = model.pool_features(features)
+        descriptors = model(images)
 
-model_truncated = ResNetDescriptor(
-    aggregation="avg",
-    pretrained=True,
-    backbone_training="frozen",
-    backbone_name="resnet18",
-    truncate=True
-)
+    assert features.shape == (2, 512, 7, 7)
+    assert pooled.shape == (2, 512, 1, 1)
+    assert descriptors.shape == (2, 512)
+    assert model.output_dim == descriptors.shape[1]
 
-model_truncated.eval()
-
-with torch.no_grad():
-    features_truncated = model_truncated.extract_features(images)
-    pooled_truncated = model_truncated.pool_features(features_truncated)
-    descriptors_truncated = model_truncated(images)
-
-print("Truncated feature shape:", features_truncated.shape)
-print("Truncated pooled shape:", pooled_truncated.shape)
-print("Truncated descriptor shape:", descriptors_truncated.shape)
-
-assert features_truncated.shape == (2, 256, 14, 14), \
-    "Incorrect truncated feature shape"
-
-assert pooled_truncated.shape == (2, 256, 1, 1), \
-    "Incorrect truncated pooled shape"
-
-assert descriptors_truncated.shape == (2, 256), \
-    "Incorrect truncated descriptor shape"
-
-norms_truncated = torch.norm(descriptors_truncated, p=2, dim=1)
-
-print("Truncated descriptor L2 norms:", norms_truncated)
-
-assert torch.allclose(
-    norms_truncated,
-    torch.ones_like(norms_truncated),
-    atol=1e-6
-), "Truncated descriptors are not L2-normalized"
+    norms = torch.norm(descriptors, p=2, dim=1)
+    assert torch.allclose(norms, torch.ones_like(norms), atol=1e-6), (
+        "Descriptors are not L2-normalized"
+    )
 
 
-print("\nTesting backbone freezing")
+def test_truncated_avg_shapes_and_normalization(images):
+    model = ResNetDescriptor(
+        aggregation="avg",
+        pretrained=True,
+        backbone_training="frozen",
+        backbone_name="resnet18",
+        truncate=True,
+    )
+    model.eval()
 
-total_params = sum(
-    p.numel() for p in model.backbone.parameters()
-)
+    with torch.no_grad():
+        features = model.extract_features(images)
+        pooled = model.pool_features(features)
+        descriptors = model(images)
 
-trainable_params = sum(
-    p.numel() for p in model.backbone.parameters()
-    if p.requires_grad
-)
+    assert features.shape == (2, 256, 14, 14)
+    assert pooled.shape == (2, 256, 1, 1)
+    assert descriptors.shape == (2, 256)
+    assert model.output_dim == descriptors.shape[1]
 
-print("Total backbone parameters:", total_params)
-print("Trainable backbone parameters:", trainable_params)
-
-assert trainable_params == 0, "Backbone is not frozen"
-
-print("\nTesting trainable backbone")
-
-model_trainable = ResNetDescriptor(
-    aggregation="avg",
-    pretrained=True,
-    backbone_training="full",
-    backbone_name="resnet18",
-    truncate=True
-)
-
-total_params = sum(
-    p.numel() for p in model_trainable.backbone.parameters()
-)
-
-trainable_params = sum(
-    p.numel() for p in model_trainable.backbone.parameters()
-    if p.requires_grad
-)
-
-print("Total backbone parameters:", total_params)
-print("Trainable backbone parameters:", trainable_params)
-
-assert trainable_params == total_params, \
-    "Backbone parameters are not fully trainable"
+    norms = torch.norm(descriptors, p=2, dim=1)
+    assert torch.allclose(norms, torch.ones_like(norms), atol=1e-6), (
+        "Truncated descriptors are not L2-normalized"
+    )
 
 
-print("\nTesting Batch Normalization behaviour")
+def test_backbone_freezing():
+    model = ResNetDescriptor(
+        aggregation="avg",
+        pretrained=False,
+        backbone_training="frozen",
+        backbone_name="resnet18",
+        truncate=False,
+    )
+    trainable_params = sum(
+        p.numel() for p in model.backbone.parameters() if p.requires_grad
+    )
+    assert trainable_params == 0, "Backbone should have no trainable parameters"
 
-model_trainable.train()
 
-bn_modules = [
-    module for module in model_trainable.modules()
-    if isinstance(module, torch.nn.modules.batchnorm._BatchNorm)
-]
+def test_trainable_backbone():
+    model = ResNetDescriptor(
+        aggregation="avg",
+        pretrained=False,
+        backbone_training="full",
+        backbone_name="resnet18",
+        truncate=True,
+    )
+    total_params = sum(p.numel() for p in model.backbone.parameters())
+    trainable_params = sum(
+        p.numel() for p in model.backbone.parameters() if p.requires_grad
+    )
+    assert trainable_params == total_params, "Backbone should be fully trainable"
 
-print("Model training mode:", model_trainable.training)
-print("Number of BatchNorm layers:", len(bn_modules))
 
-assert model_trainable.training, "Model is not in training mode"
+def test_batchnorm_eval_mode_during_train():
+    model = ResNetDescriptor(
+        aggregation="avg",
+        pretrained=False,
+        backbone_training="full",
+        backbone_name="resnet18",
+        truncate=True,
+    )
+    model.train()
 
-assert all(not module.training for module in bn_modules), \
-    "BatchNorm layers are not in evaluation mode"
+    bn_modules = [
+        module for module in model.modules()
+        if isinstance(module, torch.nn.modules.batchnorm._BatchNorm)
+    ]
+    assert model.training, "Model should be in training mode"
+    assert len(bn_modules) > 0
+    assert all(not module.training for module in bn_modules), (
+        "All BatchNorm layers should remain in eval mode"
+    )
 
-print("All BatchNorm layers are in evaluation mode")
 
-print("\nTesting output dimensionality consistency")
+def test_gem_shapes_and_normalization_full(images):
+    model = ResNetDescriptor(
+        aggregation="gem",
+        pretrained=True,
+        backbone_training="frozen",
+        backbone_name="resnet18",
+        truncate=False,
+    )
+    model.eval()
 
-print("Full backbone output_dim:", model.output_dim)
-print("Truncated backbone output_dim:", model_truncated.output_dim)
+    with torch.no_grad():
+        features = model.extract_features(images)
+        pooled = model.pool_features(features)
+        descriptors = model(images)
 
-assert model.output_dim == descriptors.shape[1], \
-    "Incorrect full backbone output_dim"
+    assert pooled.shape == (2, 512, 1, 1)
+    assert descriptors.shape == (2, 512)
+    norms = torch.norm(descriptors, p=2, dim=1)
+    assert torch.allclose(norms, torch.ones_like(norms), atol=1e-6), (
+        "GeM descriptors are not L2-normalized"
+    )
 
-assert model_truncated.output_dim == descriptors_truncated.shape[1], \
-    "Incorrect truncated backbone output_dim"
 
-print("Output dimensionality is consistent")
+def test_gem_shapes_and_normalization_truncated(images):
+    model = ResNetDescriptor(
+        aggregation="gem",
+        pretrained=True,
+        backbone_training="frozen",
+        backbone_name="resnet18",
+        truncate=True,
+    )
+    model.eval()
+
+    with torch.no_grad():
+        descriptors = model(images)
+
+    assert descriptors.shape == (2, 256)
+    norms = torch.norm(descriptors, p=2, dim=1)
+    assert torch.allclose(norms, torch.ones_like(norms), atol=1e-6), (
+        "Truncated GeM descriptors are not L2-normalized"
+    )
+
+
+def test_gem_analytical_value_p3():
+    model = ResNetDescriptor(aggregation="gem", pretrained=False, backbone_name="resnet18")
+    toy_features = torch.tensor([[[[1.0, 3.0], [1.0, 3.0]]]])
+
+    with torch.no_grad():
+        out = model.gem_pool(toy_features)
+
+    expected = torch.tensor([[[[(1.0**3 + 3.0**3 + 1.0**3 + 3.0**3) / 4.0]]]]) ** (1.0 / 3.0)
+    assert out.shape == (1, 1, 1, 1)
+    assert torch.allclose(out, expected, atol=1e-6), (
+        f"Expected {expected.item()}, got {out.item()}"
+    )
+
+
+def test_gem_p1_matches_global_average_pooling():
+    model = ResNetDescriptor(aggregation="gem", pretrained=False, backbone_name="resnet18")
+    positive_map = torch.rand(2, 8, 7, 7) + 0.1
+
+    with torch.no_grad():
+        model.p.fill_(1.0)
+        gem_p1 = model.gem_pool(positive_map)
+        gap_out = F.adaptive_avg_pool2d(positive_map, 1)
+
+    assert torch.allclose(gem_p1, gap_out, atol=1e-5), (
+        "GeM with p=1 must match Global Average Pooling"
+    )
+
+
+def test_gem_large_p_approaches_max_pooling():
+    model = ResNetDescriptor(aggregation="gem", pretrained=False, backbone_name="resnet18")
+    positive_map = torch.rand(2, 8, 7, 7) + 0.1
+
+    with torch.no_grad():
+        model.p.fill_(50.0)
+        gem_p50 = model.gem_pool(positive_map)
+        max_out = F.adaptive_max_pool2d(positive_map, 1)
+
+    assert torch.allclose(gem_p50, max_out, atol=1e-1), (
+        "GeM with large p should approach Max Pooling"
+    )
+
+
+def test_gem_numerical_stability_zeros_and_negatives():
+    model = ResNetDescriptor(aggregation="gem", pretrained=False, backbone_name="resnet18")
+    edge_features = torch.tensor([[[[-5.0, 0.0], [0.0, 2.0]]]], requires_grad=True)
+
+    edge_out = model.gem_pool(edge_features)
+    edge_out.sum().backward()
+
+    assert torch.isfinite(edge_out).all(), "GeM output contains NaN or Inf"
+    assert edge_features.grad is not None
+    assert torch.isfinite(edge_features.grad).all(), "GeM grad contains NaN or Inf"
+
+
+def test_gem_non_positive_p_clamping():
+    model = ResNetDescriptor(aggregation="gem", pretrained=False, backbone_name="resnet18")
+    positive_map = torch.rand(2, 8, 7, 7) + 0.1
+
+    with torch.no_grad():
+        model.p.fill_(-2.0)
+        out = model.gem_pool(positive_map)
+
+    assert torch.isfinite(out).all(), "GeM output contains NaN or Inf when p <= 0"
+
+
+def test_gem_parameter_p_learnability_and_gradient_flow(images):
+    model = ResNetDescriptor(
+        aggregation="gem",
+        pretrained=True,
+        backbone_training="frozen",
+        backbone_name="resnet18",
+    )
+    assert model.p.requires_grad, (
+        "GeM parameter p must remain trainable even when backbone is frozen"
+    )
+
+    out_desc = model(images)
+    loss = (out_desc[0] - out_desc[1]).pow(2).sum()
+    loss.backward()
+
+    assert model.p.grad is not None, "GeM parameter p received no gradient"
+    assert torch.isfinite(model.p.grad).all(), "GeM parameter p gradient is not finite"
+    assert model.p.grad.abs().item() > 1e-6, (
+        "GeM parameter p gradient is unexpectedly near zero"
+    )
