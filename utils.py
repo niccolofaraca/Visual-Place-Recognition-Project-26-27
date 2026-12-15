@@ -45,7 +45,7 @@ def contrastive_loss(descriptors, labels, margin=0.5):
     return (pos_loss.sum() + neg_loss.sum()) / num_active
 
 
-def save_checkpoint(path, model, optimizer, scaler, epoch, best_recall, args):
+def save_checkpoint(path, model, optimizer, scaler, epoch, best_recall, args, early_stopping_state=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(".tmp")
     checkpoint = {
@@ -75,6 +75,9 @@ def save_checkpoint(path, model, optimizer, scaler, epoch, best_recall, args):
         "numpy_rng_state": np.random.get_state(),
         "torch_rng_state": torch.get_rng_state(),
     }
+    if early_stopping_state is not None:
+        checkpoint["early_stopping_state"] = early_stopping_state
+
     if torch.cuda.is_available():
         checkpoint["cuda_rng_state"] = torch.cuda.get_rng_state_all()
     torch.save(checkpoint, temporary_path)
