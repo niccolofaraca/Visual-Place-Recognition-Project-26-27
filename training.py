@@ -3,6 +3,7 @@
 import hashlib
 import json
 import random
+import time
 
 import numpy as np
 import torch
@@ -32,7 +33,10 @@ def _write_history(path, data):
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(json.dumps(data, indent=2) + "\n")
     temporary_path.replace(path)
-
+    
+def _synchronize_device(device):
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
 
 def train(args, device):
     places = group_gsv_images(args.train_dir, args.min_images_per_place)
@@ -170,6 +174,13 @@ def train(args, device):
             if isinstance(module, torch.nn.modules.batchnorm._BatchNorm):
                 module.eval()
         loss_total, steps = 0.0, 0
+        processed_images = 0
+        _synchronize_device(device)
+        
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
+            
+        training_start = time.perf_counter()
         for images, labels in training_loader:
             images = images.flatten(0, 1).to(device, non_blocking=True)
             labels = labels.flatten().to(device, non_blocking=True)
@@ -186,12 +197,26 @@ def train(args, device):
             scaler.update()
             loss_total += loss.item()
             steps += 1
+            processed_images += images.size(0)
             if steps >= args.steps_per_epoch:
                 break
 
         if steps == 0:
             raise RuntimeError("The training data loader produced no batches.")
+        _synchronize_device(device)
+        training_time = time.perf_counter() - training_start
+        training_throughput = processed_images / training_time
+        peak_allocated_memory_mb = None
+        peak_reserved_memory_mb = None
+        
+        if device.type == "cuda":
+            peak_allocated_memory_mb = torch.cuda.max_memory_allocated(device) / (1024 ** 2)
+            peak_reserved_memory_mb = torch.cuda.max_memory_reserved(device) / (1024 ** 2)
+            
+        validation_start = time.perf_counter()
         val_recalls = validation_recall(model, places, validation_ids, device, args)
+        _synchronize_device(device)
+        validation_time = time.perf_counter() - validation_start
         current_recall = val_recalls[0]
         improved = current_recall >= best_recall
         if improved:
@@ -202,6 +227,13 @@ def train(args, device):
             {
                 "epoch": epoch,
                 "mean_train_loss": mean_loss,
+                "processed_batches": steps,
+                "processed_images": processed_images,
+                "training_time_seconds": training_time,
+                "validation_time_seconds": validation_time,
+                "training_throughput_images_per_second": training_throughput,
+                "peak_allocated_gpu_memory_mib": peak_allocated_memory_mb,
+                "peak_reserved_gpu_memory_mib": peak_reserved_memory_mb,
                 "validation_R@1": val_recalls[0],
                 "validation_R@5": val_recalls[1],
                 "validation_R@10": val_recalls[2],
@@ -212,6 +244,24 @@ def train(args, device):
             f"Epoch {epoch}/{args.epochs}: loss={mean_loss:.4f}, "
             f"validation R@1/R@5/R@10/R@20={val_recalls}"
         )
+        print(
+            f"Training time: {training_time:.2f} s | "
+            f"Validation time: {validation_time:.2f} s | "
+            f"Throughput: {training_throughput:.2f} images/s"
+        )
+
+        print(
+            f"Processed batches: {steps} | "
+            f"Processed images: {processed_images}"
+        )
+
+        if device.type == "cuda":
+            print(
+                f"Peak allocated GPU memory: "
+                f"{peak_allocated_memory_mb:.2f} MiB | "
+                f"Peak reserved GPU memory: "
+                f"{peak_reserved_memory_mb:.2f} MiB"
+            )
         save_checkpoint(
             args.output_dir / "last.pt",
             model,
