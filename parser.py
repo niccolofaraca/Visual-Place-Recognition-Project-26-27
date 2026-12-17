@@ -35,9 +35,9 @@ def parse_args(argv=None):
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument(
         "--backbone-training",
-        choices=("frozen", "full"),
+        choices=("frozen", "partial", "full"),
         default="full",
-        help="freeze the backbone or fine-tune all its parameters",
+        help="freeze the backbone, fine-tune its last retained stage or fine-tune all its parameters (full backbone)",
     )
     parser.add_argument(
         "--similarity-margin",
