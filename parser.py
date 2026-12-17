@@ -46,6 +46,12 @@ def parse_args(argv=None):
         help="negative-pair cosine-similarity margin",
     )
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--wandb-project",
+        type=str,
+        default=None,
+        help="Weights & Biases project for experiment tracking",
+    )
     args = parser.parse_args(argv)
     if args.mode == "train" and args.split_file is None:
         parser.error("--split-file is required for training to ensure reproducibility")

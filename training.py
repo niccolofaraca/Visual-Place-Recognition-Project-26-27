@@ -185,6 +185,25 @@ def train(args, device):
     )
     history = previous_history.get("history", [])
     best_epoch = previous_history.get("best_epoch", start_epoch - 1)
+    wandb_run = None
+    if args.wandb_project:
+        import wandb
+        run_id_path = args.output_dir / "wandb_run_id.txt"
+        run_id = (
+            run_id_path.read_text().strip()
+            if args.resume and run_id_path.is_file()
+            else None
+        )
+        wandb_run = wandb.init(
+            project=args.wandb_project,
+            name=args.output_dir.name,
+            id=run_id,
+            resume="allow" if run_id else None,
+            config=json.loads(json.dumps(vars(args), default=str)),
+        )
+
+        run_id_path.write_text(wandb_run.id)
+
     for epoch in range(start_epoch, args.epochs + 1):
         model.train()
         for module in model.modules():
@@ -320,3 +339,11 @@ def train(args, device):
                 "best_validation_R@1": best_recall,
             },
         )
+
+        if wandb_run is not None:
+            wandb_run.log(history[-1], step=epoch)
+            wandb_run.summary["best_validation_R@1"] = best_recall
+            wandb_run.summary["best_epoch"] = best_epoch
+
+    if wandb_run is not None:
+        wandb_run.finish()
