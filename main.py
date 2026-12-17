@@ -24,15 +24,6 @@ def _validate_args(args):
         raise ValueError("--positive-dist-threshold must be non-negative.")
     if args.learning_rate <= 0 or args.weight_decay < 0:
         raise ValueError("Learning rate must be positive and weight decay non-negative.")
-    if args.early_stopping:
-        if args.patience < 1:
-            raise ValueError("--patience must be positive when early stopping is enabled.")
-        if args.min_epochs < 1:
-            raise ValueError("--min-epochs must be positive when early stopping is enabled.")
-        if args.min_epochs > args.epochs:
-            raise ValueError("--min-epochs cannot exceed --epochs.")
-        if not 0<=args.min_delta<=100:
-            raise ValueError("--min-delta must be between 0 and 100 when early stopping is enabled.")
     if args.mode == "train" and not 0 < args.val_fraction < 1:
         raise ValueError("--val-fraction must be between zero and one.")
     if args.mode == "train" and args.checkpoint is not None:
