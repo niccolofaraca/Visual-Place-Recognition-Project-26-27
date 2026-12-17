@@ -16,7 +16,10 @@ args = parse_args([
     "--aggregation", "avg",
     "--backbone-training", "full",
     "--truncate",
+    "--split-file", "test_split.json",
 ])
+
+args.val_fraction = 0.1
 
 
 # 2. Initialize the original model

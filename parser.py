@@ -15,6 +15,7 @@ def parse_args(argv=None):
     parser.add_argument("--truncate", action="store_true", help="truncate the ResNet backbone at conv4_x (layer3) to reduce output feature dimension",)
     parser.add_argument("--data-root", type=Path, default=Path("data"))
     parser.add_argument("--train-dir", type=Path, default=Path("data/gsv_xs/train"))
+    parser.add_argument("--split-file", type=Path, help="JSON file containing the fixed training and validation place IDs")
     parser.add_argument("--checkpoint", type=Path, help="trained checkpoint to evaluate")
     parser.add_argument("--resume", type=Path, help="checkpoint to resume training from")
     parser.add_argument(
@@ -28,9 +29,8 @@ def parse_args(argv=None):
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--steps-per-epoch", type=int, default=1000)
     parser.add_argument("--batch-size", type=int, default=32, help="places per training batch")
-    parser.add_argument("--images-per-place", type=int, default=4)
-    parser.add_argument("--min-images-per-place", type=int, default=4)
-    parser.add_argument("--val-fraction", type=float, default=0.1)
+    parser.add_argument("--images-per-place", type=int, default=2)
+    parser.add_argument("--min-images-per-place", type=int, default=2)
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument(
@@ -46,4 +46,7 @@ def parse_args(argv=None):
         help="negative-pair cosine-similarity margin",
     )
     parser.add_argument("--seed", type=int, default=42)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.mode == "train" and args.split_file is None:
+        parser.error("--split-file is required for training to ensure reproducibility")
+    return args

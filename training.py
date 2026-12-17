@@ -33,53 +33,70 @@ def _write_history(path, data):
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(json.dumps(data, indent=2) + "\n")
     temporary_path.replace(path)
-    
+
 def _synchronize_device(device):
     if device.type == "cuda":
         torch.cuda.synchronize(device)
 
 def train(args, device):
-    places = group_gsv_images(args.train_dir, args.min_images_per_place)
-    all_ids = sorted(places)
-    if len(all_ids) < 2:
-        raise ValueError("GSV-XS must contain at least two eligible places.")
-    rng = np.random.default_rng(args.seed)
-    shuffled_ids = rng.permutation(all_ids)
-    val_count = max(1, round(len(all_ids) * args.val_fraction))
-    if val_count >= len(all_ids):
-        raise ValueError("The validation split leaves no training places.")
-    validation_ids = sorted(shuffled_ids[:val_count].tolist())
-    training_ids = sorted(shuffled_ids[val_count:].tolist())
+    places = group_gsv_images(args.train_dir, min_images_per_place=1)
+    split = json.loads(args.split_file.read_text())
+
+    training_ids = sorted(split["train"])
+    validation_ids = sorted(split["validation"])
+
+    train_set = set(training_ids)
+    val_set = set(validation_ids)
+
+    if not train_set or not val_set:
+        raise ValueError("Training or validation split is empty.")
+
+    if len(train_set) != len(training_ids) or len(val_set) != len(validation_ids):
+        raise ValueError("Duplicate place IDs in the split.")
+
+    if train_set & val_set:
+        raise ValueError("Training and validation share place IDs.")
+
+    if train_set | val_set != set(places):
+        raise ValueError("The saved split does not match the dataset.")
+
+
     split_payload = json.dumps(
         {"train": training_ids, "validation": validation_ids},
         separators=(",", ":"),
     )
-    args.training_split_hash = hashlib.sha256(split_payload.encode()).hexdigest()
 
-    too_small_train = [
-        place_id
-        for place_id in training_ids
-        if len(places[place_id]) < args.images_per_place
+    args.training_split_hash = hashlib.sha256(
+        split_payload.encode()
+    ).hexdigest()
+
+    if args.training_split_hash != split["split_hash"]:
+        raise ValueError("Split hash does not match.")
+
+    args.val_fraction = split["validation_fraction"]
+
+    minimum_images = max(
+        args.images_per_place,
+        args.min_images_per_place,
+    )
+
+    training_ids = [
+        pid for pid in training_ids
+        if len(places[pid]) >= minimum_images
     ]
-    too_small_validation = [
-        place_id for place_id in validation_ids if len(places[place_id]) < 2
-    ]
-    if too_small_train or too_small_validation:
-        raise ValueError(
-            "Not enough images per place for the requested training/validation "
-            "sampling; lower the minimum-image threshold or adjust "
-            "--images-per-place."
-        )
+
+    if any(len(places[pid]) < 2 for pid in validation_ids):
+        raise ValueError("Validation places must contain at least two images.")
+
     if len(training_ids) < args.batch_size:
-        raise ValueError(
-            f"Only {len(training_ids)} training places are available, fewer than "
-            f"--batch-size={args.batch_size}."
-        )
+        raise ValueError("Not enough training places for the requested batch size.")
 
     print(
-        f"GSV-XS split: {len(training_ids)} train places, "
-        f"{len(validation_ids)} validation places; split seed={args.seed}"
+        f"GSV-XS split: {len(training_ids)} eligible train places, "
+        f"{len(validation_ids)} validation places"
     )
+    print(f"Split SHA-256: {args.training_split_hash}")
+
     training_dataset = PlaceDataset(
         {place_id: places[place_id] for place_id in training_ids},
         make_transform(training=True),
@@ -176,10 +193,10 @@ def train(args, device):
         loss_total, steps = 0.0, 0
         processed_images = 0
         _synchronize_device(device)
-        
+
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
-            
+
         training_start = time.perf_counter()
         for images, labels in training_loader:
             images = images.flatten(0, 1).to(device, non_blocking=True)
@@ -208,11 +225,11 @@ def train(args, device):
         training_throughput = processed_images / training_time
         peak_allocated_memory_mb = None
         peak_reserved_memory_mb = None
-        
+
         if device.type == "cuda":
             peak_allocated_memory_mb = torch.cuda.max_memory_allocated(device) / (1024 ** 2)
             peak_reserved_memory_mb = torch.cuda.max_memory_reserved(device) / (1024 ** 2)
-            
+
         validation_start = time.perf_counter()
         val_recalls = validation_recall(model, places, validation_ids, device, args)
         _synchronize_device(device)
