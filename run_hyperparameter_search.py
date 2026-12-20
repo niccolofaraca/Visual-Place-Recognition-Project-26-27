@@ -104,7 +104,7 @@ def main():
     arguments.experiment = (
         f"resnet18_full_full_gap_lr_{arguments.learning_rate:g}"
     )
-    if arguments.weight_decay != TRAIN_CONFIG["weight_decat"]:
+    if arguments.weight_decay != TRAIN_CONFIG["weight_decay"]:
         arguments.experiment += f"_wd_{arguments.weight_decay:g}"
 
     print("Selected experiment:", arguments.experiment)
