@@ -3,6 +3,7 @@
 from run_experiments import TRAIN_CONFIG, train_backbone
 import argparse
 from pathlib import Path
+import json
 
 
 # Selected backbone configuration
@@ -37,7 +38,7 @@ def parse_search_args():
         "--learning-rate",
         type=float,
         choices=sorted(set(LEARNING_RATES + GRID_LEARNING_RATES)),
-        required=True
+        default=None
     )
 
     parser.add_argument(
@@ -45,6 +46,12 @@ def parse_search_args():
         type=float,
         choices=GRID_WEIGHT_DECAYS,
         default=SEARCH_CONFIG["weight_decay"]
+    )
+
+    parser.add_argument(
+        "--grid",
+        action="store_true",
+        help="Run the learning rate and weight decay grid search"
     )
 
     parser.add_argument(
@@ -78,9 +85,9 @@ def parse_search_args():
     )
 
     parser.add_argument(
-    "--epochs",
-    type=int,
-    default=SEARCH_CONFIG["epochs"]
+        "--epochs",
+        type=int,
+        default=SEARCH_CONFIG["epochs"]
     )
 
     parser.add_argument(
@@ -89,23 +96,43 @@ def parse_search_args():
         default=SEARCH_CONFIG["steps_per_epoch"]
     )
 
-    return parser.parse_args()
+    arguments = parser.parse_args()
 
-def main():
-    arguments = parse_search_args()
+    if not arguments.grid and arguments.learning_rate is None:
+        parser.error("--learning-rate is required for a single experiment")
+
+    if arguments.grid and arguments.learning_rate is not None:
+        parser.error("Do not specify --learning-rate with --grid")
+
+    if arguments.grid and arguments.resume is not None:
+        parser.error("Resume interrupted experiments individually")
+
+    return arguments
+
+
+def grid_experiment_name(learning_rate, weight_decay):
+
+    experiment_name = f"resnet18_full_full_gap_lr_{learning_rate:g}"
+
+    if weight_decay != TRAIN_CONFIG["weight_decay"]:
+        experiment_name += f"_wd_{weight_decay:g}"
+
+    return experiment_name
+
+
+def run_single_experiment(arguments, learning_rate, weight_decay):
 
     experiment_configuration = SEARCH_CONFIG.copy()
 
-    experiment_configuration["learning_rate"] = arguments.learning_rate
+    experiment_configuration["learning_rate"] = learning_rate
+    experiment_configuration["weight_decay"] = weight_decay
     experiment_configuration["epochs"] = arguments.epochs
     experiment_configuration["steps_per_epoch"] = arguments.steps_per_epoch
-    experiment_configuration["weight_decay"] = arguments.weight_decay
 
-    arguments.experiment = (
-        f"resnet18_full_full_gap_lr_{arguments.learning_rate:g}"
+    arguments.experiment = grid_experiment_name(
+        learning_rate,
+        weight_decay
     )
-    if arguments.weight_decay != TRAIN_CONFIG["weight_decay"]:
-        arguments.experiment += f"_wd_{arguments.weight_decay:g}"
 
     print("Selected experiment:", arguments.experiment)
 
@@ -115,6 +142,58 @@ def main():
     train_backbone(arguments, experiment_configuration)
 
 
+def run_grid_search(arguments):
+
+    for learning_rate in GRID_LEARNING_RATES:
+        for weight_decay in GRID_WEIGHT_DECAYS:
+
+            experiment_name = grid_experiment_name(
+                learning_rate,
+                weight_decay
+            )
+
+            experiment_directory = arguments.output_dir / experiment_name
+            history_path = experiment_directory / "training_history.json"
+
+            if history_path.exists():
+
+                history = json.loads(history_path.read_text())
+                completed_epochs = len(history["history"])
+
+                if completed_epochs == arguments.epochs:
+                    for epoch_result in history["history"]:
+                        assert epoch_result["processed_batches"] == arguments.steps_per_epoch
+                    assert (experiment_directory / "best.pt").is_file()
+                    assert (experiment_directory / "last.pt").is_file()
+
+
+                    print("Already completed:", experiment_name)
+                    continue
+
+                raise RuntimeError(f"Incomplete experiment: {experiment_name}")
+
+            if (experiment_directory / "last.pt").exists():
+                raise RuntimeError(f"Existing checkpoint: {experiment_name}")
+
+            run_single_experiment(
+                arguments,
+                learning_rate,
+                weight_decay
+            )
+
+def main():
+
+    arguments = parse_search_args()
+
+    if arguments.grid:
+        run_grid_search(arguments)
+    else:
+        run_single_experiment(
+            arguments,
+            arguments.learning_rate,
+            arguments.weight_decay
+        )
+
+
 if __name__ == "__main__":
     main()
-
