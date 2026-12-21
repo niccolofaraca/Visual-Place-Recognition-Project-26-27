@@ -4,6 +4,7 @@ from run_experiments import TRAIN_CONFIG, train_backbone
 import argparse
 from pathlib import Path
 import json
+from itertools import product
 
 
 # Selected backbone configuration
@@ -29,6 +30,10 @@ LEARNING_RATES = [
 GRID_LEARNING_RATES = [0.001, 0.003, 0.01]
 GRID_WEIGHT_DECAYS = [0.0, 0.0001, 0.001]
 
+# Batch composition search
+GRID_BATCH_SIZES = [16, 32, 64]
+GRID_IMAGES_PER_PLACE = [2, 4, 8]
+
 def parse_search_args():
     parser = argparse.ArgumentParser(
         description="Run VPR hyperparameter optimization experiments"
@@ -48,10 +53,32 @@ def parse_search_args():
         default=SEARCH_CONFIG["weight_decay"]
     )
 
-    parser.add_argument(
+    search_group = parser.add_mutually_exclusive_group()
+
+    search_group.add_argument(
         "--grid",
         action="store_true",
         help="Run the learning rate and weight decay grid search"
+    )
+
+    search_group.add_argument(
+        "--batch-grid",
+        action="store_true",
+        help="Run the batch composition grid search"
+    )
+
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        choices=GRID_BATCH_SIZES,
+        default=SEARCH_CONFIG["batch_size"]
+    )
+
+    parser.add_argument(
+        "--images-per-place",
+        type=int,
+        choices=GRID_IMAGES_PER_PLACE,
+        default=SEARCH_CONFIG["images_per_place"]
     )
 
     parser.add_argument(
@@ -99,39 +126,57 @@ def parse_search_args():
     arguments = parser.parse_args()
 
     if not arguments.grid and arguments.learning_rate is None:
-        parser.error("--learning-rate is required for a single experiment")
+        parser.error("--learning-rate is required")
 
     if arguments.grid and arguments.learning_rate is not None:
         parser.error("Do not specify --learning-rate with --grid")
 
-    if arguments.grid and arguments.resume is not None:
+    if (arguments.grid or arguments.batch_grid) and arguments.resume is not None:
         parser.error("Resume interrupted experiments individually")
+
+    if arguments.grid or arguments.batch_grid:
+        if (
+            arguments.batch_size != SEARCH_CONFIG["batch_size"]
+            or arguments.images_per_place != SEARCH_CONFIG["images_per_place"]
+        ):
+            parser.error("Do not specify batch composition with grid search")
 
     return arguments
 
 
-def grid_experiment_name(learning_rate, weight_decay):
+def grid_experiment_name(learning_rate, weight_decay, batch_size=TRAIN_CONFIG["batch_size"], images_per_place=TRAIN_CONFIG["images_per_place"]):
 
     experiment_name = f"resnet18_full_full_gap_lr_{learning_rate:g}"
 
     if weight_decay != TRAIN_CONFIG["weight_decay"]:
         experiment_name += f"_wd_{weight_decay:g}"
 
+    if(batch_size != TRAIN_CONFIG["batch_size"] or images_per_place != TRAIN_CONFIG["images_per_place"]):
+        experiment_name += f"_p_{batch_size}_k_{images_per_place}"
+
+
     return experiment_name
 
 
-def run_single_experiment(arguments, learning_rate, weight_decay):
+def run_single_experiment(arguments, learning_rate, weight_decay, batch_size, images_per_place):
 
     experiment_configuration = SEARCH_CONFIG.copy()
 
-    experiment_configuration["learning_rate"] = learning_rate
-    experiment_configuration["weight_decay"] = weight_decay
-    experiment_configuration["epochs"] = arguments.epochs
-    experiment_configuration["steps_per_epoch"] = arguments.steps_per_epoch
+    experiment_configuration.update({
+    "learning_rate": learning_rate,
+    "weight_decay": weight_decay,
+    "batch_size": batch_size,
+    "images_per_place": images_per_place,
+    "min_images_per_place": images_per_place,
+    "epochs": arguments.epochs,
+    "steps_per_epoch": arguments.steps_per_epoch,
+})
 
     arguments.experiment = grid_experiment_name(
         learning_rate,
-        weight_decay
+        weight_decay,
+        batch_size,
+        images_per_place
     )
 
     print("Selected experiment:", arguments.experiment)
@@ -144,54 +189,77 @@ def run_single_experiment(arguments, learning_rate, weight_decay):
 
 def run_grid_search(arguments):
 
-    for learning_rate in GRID_LEARNING_RATES:
-        for weight_decay in GRID_WEIGHT_DECAYS:
+    if arguments.batch_grid:
+        configurations = product(
+            [arguments.learning_rate],
+            [arguments.weight_decay],
+            GRID_BATCH_SIZES,
+            GRID_IMAGES_PER_PLACE
+        )
+    else:
+        configurations = product(
+            GRID_LEARNING_RATES,
+            GRID_WEIGHT_DECAYS,
+            [SEARCH_CONFIG["batch_size"]],
+            [SEARCH_CONFIG["images_per_place"]]
+        )
 
-            experiment_name = grid_experiment_name(
-                learning_rate,
-                weight_decay
-            )
+    for learning_rate, weight_decay, batch_size, images_per_place in configurations:
 
-            experiment_directory = arguments.output_dir / experiment_name
-            history_path = experiment_directory / "training_history.json"
+        experiment_name = grid_experiment_name(
+            learning_rate,
+            weight_decay,
+            batch_size,
+            images_per_place
+        )
 
-            if history_path.exists():
+        experiment_directory = arguments.output_dir / experiment_name
+        history_path = experiment_directory / "training_history.json"
 
-                history = json.loads(history_path.read_text())
-                completed_epochs = len(history["history"])
+        if history_path.exists():
 
-                if completed_epochs == arguments.epochs:
-                    for epoch_result in history["history"]:
-                        assert epoch_result["processed_batches"] == arguments.steps_per_epoch
-                    assert (experiment_directory / "best.pt").is_file()
-                    assert (experiment_directory / "last.pt").is_file()
+            history = json.loads(history_path.read_text())
 
+            if len(history["history"]) == arguments.epochs:
 
-                    print("Already completed:", experiment_name)
-                    continue
+                for epoch_result in history["history"]:
+                    assert epoch_result["processed_batches"] == arguments.steps_per_epoch
+                    assert epoch_result["processed_images"] == (
+                        arguments.steps_per_epoch * batch_size * images_per_place
+                    )
 
-                raise RuntimeError(f"Incomplete experiment: {experiment_name}")
+                assert (experiment_directory / "best.pt").is_file()
+                assert (experiment_directory / "last.pt").is_file()
 
-            if (experiment_directory / "last.pt").exists():
-                raise RuntimeError(f"Existing checkpoint: {experiment_name}")
+                print("Already completed:", experiment_name)
+                continue
 
-            run_single_experiment(
-                arguments,
-                learning_rate,
-                weight_decay
-            )
+            raise RuntimeError(f"Incomplete experiment: {experiment_name}")
+
+        if (experiment_directory / "last.pt").exists():
+            raise RuntimeError(f"Existing checkpoint: {experiment_name}")
+
+        run_single_experiment(
+            arguments,
+            learning_rate,
+            weight_decay,
+            batch_size,
+            images_per_place
+        )
 
 def main():
 
     arguments = parse_search_args()
 
-    if arguments.grid:
+    if arguments.grid or arguments.batch_grid:
         run_grid_search(arguments)
     else:
         run_single_experiment(
             arguments,
             arguments.learning_rate,
-            arguments.weight_decay
+            arguments.weight_decay,
+            arguments.batch_size,
+            arguments.images_per_place
         )
 
 
