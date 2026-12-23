@@ -112,6 +112,9 @@ def train(args, device):
         drop_last=True,
     )
 
+    if len(training_loader) == 0:
+        raise ValueError("The training DataLoader contains no batches")
+
     model = ResNetDescriptor(
         aggregation=args.aggregation,
         pretrained=args.resume is None,
@@ -184,6 +187,12 @@ def train(args, device):
         else {}
     )
     history = previous_history.get("history", [])
+
+    if args.resume:
+        for epoch_result in history:
+            if epoch_result["processed_batches"] != args.steps_per_epoch:
+                raise ValueError("Previous epochs use a different number of training steps.")
+
     best_epoch = previous_history.get("best_epoch", start_epoch - 1)
     wandb_run = None
     if args.wandb_project:
@@ -217,7 +226,15 @@ def train(args, device):
             torch.cuda.reset_peak_memory_stats(device)
 
         training_start = time.perf_counter()
-        for images, labels in training_loader:
+        training_iterator = iter(training_loader)
+
+        for _ in range(args.steps_per_epoch):
+            try:
+                images, labels = next(training_iterator)
+            except StopIteration:
+                training_iterator = iter(training_loader)
+                images, labels = next(training_iterator)
+
             images = images.flatten(0, 1).to(device, non_blocking=True)
             labels = labels.flatten().to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
@@ -234,11 +251,10 @@ def train(args, device):
             loss_total += loss.item()
             steps += 1
             processed_images += images.size(0)
-            if steps >= args.steps_per_epoch:
-                break
 
-        if steps == 0:
-            raise RuntimeError("The training data loader produced no batches.")
+        del training_iterator
+        assert steps == args.steps_per_epoch
+        assert processed_images == (args.steps_per_epoch * args.batch_size * args.images_per_place)
         _synchronize_device(device)
         training_time = time.perf_counter() - training_start
         training_throughput = processed_images / training_time
