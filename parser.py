@@ -45,6 +45,12 @@ def parse_args(argv=None):
         default=0.5,
         help="negative-pair cosine-similarity margin",
     )
+    parser.add_argument(
+        "--loss-reduction",
+        choices=["joint", "separate", "all_pairs"],
+        default="joint",
+        help="Contrastive loss reduction strategy"
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--wandb-project",

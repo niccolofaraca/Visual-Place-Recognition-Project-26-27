@@ -13,7 +13,7 @@ from datasets.train_dataset import PlaceDataset, group_gsv_images
 from datasets.transforms import make_transform
 from evaluation import validation_recall
 from models import ResNetDescriptor
-from utils import contrastive_loss, save_checkpoint
+from utils import contrastive_loss, contrastive_loss_separate, contrastive_loss_all_pairs, save_checkpoint
 
 
 def _restore_rng_state(checkpoint):
@@ -143,6 +143,8 @@ def train(args, device):
             raise ValueError("Resume checkpoint truncate does not match --truncate.")
         if checkpoint.get("similarity_margin") != args.similarity_margin:
             raise ValueError("Resume checkpoint similarity margin does not match --similarity-margin.")
+        if checkpoint.get("loss_reduction", "joint") != args.loss_reduction:
+            raise ValueError("Resume checkpoint loss reduction doesn't match --loss-reduction.")
         saved_config = checkpoint.get("training_config")
         if saved_config is not None:
             current_config = {
@@ -213,6 +215,15 @@ def train(args, device):
 
         run_id_path.write_text(wandb_run.id)
 
+    loss_functions = {
+        "joint": contrastive_loss,
+        "separate": contrastive_loss_separate,
+        "all_pairs": contrastive_loss_all_pairs,
+    }
+
+    loss_function = loss_functions[args.loss_reduction]
+    print(f"Loss reduction: {args.loss_reduction}")
+
     for epoch in range(start_epoch, args.epochs + 1):
         model.train()
         for module in model.modules():
@@ -244,7 +255,7 @@ def train(args, device):
                 enabled=device.type == "cuda",
             ):
                 descriptors = model(images)
-            loss = contrastive_loss(descriptors, labels, args.similarity_margin)
+            loss = loss_function(descriptors, labels, args.similarity_margin)
             scaler.scale(loss).backward()
             scaler.step(optimizer)
             scaler.update()
@@ -341,6 +352,7 @@ def train(args, device):
                 "aggregation": args.aggregation,
                 "truncate": args.truncate,
                 "similarity_margin": args.similarity_margin,
+                "loss_reduction": args.loss_reduction,
                 "training_args": {
                     "epochs": args.epochs,
                     "steps_per_epoch": args.steps_per_epoch,

@@ -44,6 +44,72 @@ def contrastive_loss(descriptors, labels, margin=0.5):
 
     return (pos_loss.sum() + neg_loss.sum()) / num_active
 
+# Loss reduction ablation
+def contrastive_loss_separate(descriptors, labels, margin=0.5):
+    """Average positive and negative active losses separately."""
+
+    # 1. Normalize descriptors and compute cosine similarities
+    descriptors = F.normalize(descriptors.float(), p=2, dim=1)
+    similarities = descriptors @ descriptors.T
+
+    # 2. Identify positive and negative pairs
+    same_place = labels[:, None] == labels[None, :]
+
+    self_pairs = torch.eye(
+        len(labels),
+        dtype=torch.bool,
+        device=descriptors.device
+    )
+
+    positive_pairs = same_place & ~self_pairs
+    negative_pairs = ~same_place
+
+    # 3. Compute individual pair losses
+    positive_losses = F.relu(1 - similarities[positive_pairs])
+    negative_losses = F.relu(similarities[negative_pairs] - margin)
+
+    # 4. Keep only pairs with non-zero loss
+    positive_losses = positive_losses[positive_losses > 0]
+    negative_losses = negative_losses[negative_losses > 0]
+
+    # 5. Average positive and negative losses separately
+    mean_positive = positive_losses.sum() / max(positive_losses.numel(), 1)
+    mean_negative = negative_losses.sum() / max(negative_losses.numel(), 1)
+
+    return mean_positive + mean_negative
+
+
+def contrastive_loss_all_pairs(descriptors, labels, margin=0.5):
+    """Average contrastive loss over all positive and negative pairs."""
+
+    # 1. Normalize descriptors and compute cosine similarities
+    descriptors = F.normalize(descriptors.float(), p=2, dim=1)
+    similarities = descriptors @ descriptors.T
+
+    # 2. Identify positive and negative pairs
+    same_place = labels[:, None] == labels[None, :]
+
+    self_pairs = torch.eye(
+        len(labels),
+        dtype=torch.bool,
+        device=descriptors.device
+    )
+
+    positive_pairs = same_place & ~self_pairs
+    negative_pairs = ~same_place
+
+    # 3. Compute individual pair losses
+    positive_losses = F.relu(1 - similarities[positive_pairs])
+    negative_losses = F.relu(similarities[negative_pairs] - margin)
+
+    # 4. Average over all pairs
+    total_pairs = positive_losses.numel() + negative_losses.numel()
+
+    return (
+        positive_losses.sum() + negative_losses.sum()
+    ) / max(total_pairs, 1)
+
+
 
 def save_checkpoint(path, model, optimizer, scaler, epoch, best_recall, args):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,6 +126,7 @@ def save_checkpoint(path, model, optimizer, scaler, epoch, best_recall, args):
         "aggregation": args.aggregation,
         "truncate": args.truncate,
         "similarity_margin": args.similarity_margin,
+        "loss_reduction": args.loss_reduction,
         "training_split_hash": getattr(args, "training_split_hash", None),
         "training_config": {
             "batch_size": args.batch_size,
