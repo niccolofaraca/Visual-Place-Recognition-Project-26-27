@@ -24,8 +24,6 @@ def _validate_args(args):
         raise ValueError("--positive-dist-threshold must be non-negative.")
     if args.learning_rate <= 0 or args.weight_decay < 0:
         raise ValueError("Learning rate must be positive and weight decay non-negative.")
-    if args.mode == "train" and not 0 < args.val_fraction < 1:
-        raise ValueError("--val-fraction must be between zero and one.")
     if args.mode == "train" and args.checkpoint is not None:
         raise ValueError("--checkpoint is for evaluation; use --resume when training.")
     if args.mode == "evaluate" and args.resume is not None:
