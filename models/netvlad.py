@@ -5,13 +5,18 @@ class NetVLAD(torch.nn.Module):
     def __init__(self, dim, alpha=100.0):
         super().__init__()
         self.dim = dim
-        self.num_clusters = 64 # K
+        self.num_clusters = 64  # K
         self.alpha = alpha
 
-        self.conv = nn.Conv2d(dim, self.num_clusters, (1,1), bias=True)
+        self.conv = nn.Conv2d(dim, self.num_clusters, (1, 1), bias=True)
         self.centroids = nn.Parameter(torch.randn(self.num_clusters, dim))
 
         self._init_weights()
+
+    def init_centroids(self, descriptors: torch.Tensor):
+        with torch.no_grad():
+            self.centroids.copy_(descriptors.to(device=self.centroids.device, dtype=self.centroids.dtype))
+            self._init_weights()
 
     def _init_weights(self):
         with torch.no_grad():

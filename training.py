@@ -14,6 +14,9 @@ from datasets.transforms import make_transform
 from evaluation import validation_recall
 from models import ResNetDescriptor
 from utils import contrastive_loss, contrastive_loss_separate, contrastive_loss_all_pairs, save_checkpoint
+from sklearn.cluster import MiniBatchKMeans
+import torch.nn.functional as F
+
 
 
 def _restore_rng_state(checkpoint):
@@ -122,6 +125,18 @@ def train(args, device):
         backbone_name=args.backbone,
         truncate=args.truncate,
     ).to(device)
+
+    if args.aggregation == "netvlad" and args.resume is None:
+        print("Initializing NetVLAD centroids with MiniBatchKMeans...")
+        initialize_netvlad_from_kmeans(
+            model,
+            training_loader,
+            device,
+            max_descriptors=100_000,
+            seed=args.seed,
+        )
+        print("NetVLAD centroids initialized.")
+
     optimizer = torch.optim.SGD(
         (parameter for parameter in model.parameters() if parameter.requires_grad),
         lr=args.learning_rate,
@@ -375,3 +390,33 @@ def train(args, device):
 
     if wandb_run is not None:
         wandb_run.finish()
+
+@torch.no_grad()
+def initialize_netvlad_from_kmeans(model, loader, device, max_descriptors=100_000, seed=42):
+    model.eval()
+    collected = []
+    total = 0
+
+    for images, _ in loader:
+        images = images.flatten(0, 1).to(device, non_blocking=True)
+        feats = model.extract_features(images)          # [B, C, H, W]
+        b, c, h, w = feats.shape
+        local_desc = feats.permute(0, 2, 3, 1).reshape(-1, c)  # [B*H*W, C]
+        local_desc = F.normalize(local_desc.float(), p=2, dim=1)
+
+        collected.append(local_desc.cpu().numpy())
+        total += local_desc.size(0)
+        if total >= max_descriptors:
+            break
+
+    X = np.concatenate(collected, axis=0)[:max_descriptors]
+    kmeans = MiniBatchKMeans(
+        n_clusters=model.netvlad.num_clusters,
+        random_state=seed,
+        batch_size=4096,
+        n_init="auto",
+    )
+    kmeans.fit(X)
+
+    centers = torch.from_numpy(kmeans.cluster_centers_)
+    model.netvlad.init_centroids(centers)
