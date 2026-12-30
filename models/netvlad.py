@@ -37,6 +37,6 @@ class NetVLAD(torch.nn.Module):
         vlad = (soft_assign.unsqueeze(2) * residuals).sum(dim=-1)
 
         # 4. Intra-normalize per cluster (along D), flatten to [B, K*D], then L2-normalize
-        vlad = torch.nn.functional.normalize(vlad, p=2, dim=-1)
+        vlad = torch.nn.functional.normalize(vlad, p=2, dim=-1, eps=1e-12)
         vlad = vlad.reshape(batch_size, -1)
-        return torch.nn.functional.normalize(vlad, p=2, dim=1)
+        return torch.nn.functional.normalize(vlad, p=2, dim=1, eps=1e-12)

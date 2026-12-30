@@ -34,7 +34,7 @@ def extract_descriptors(model, paths, device, batch_size, num_workers):
             images = images.to(device, non_blocking=True)
             with torch.autocast(
                 device_type=device.type,
-                dtype=torch.float16,
+                dtype=torch.float32,
                 enabled=device.type == "cuda",
             ):
                 batch_descriptors = model(images)
