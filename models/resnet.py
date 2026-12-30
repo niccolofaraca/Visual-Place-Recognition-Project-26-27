@@ -1,7 +1,7 @@
 import torch
 import torch.nn.functional as F
 from torchvision import models
-from netvlad import NetVLAD
+from models.netvlad import NetVLAD
 
 
 class ResNetDescriptor(torch.nn.Module):
