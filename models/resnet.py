@@ -31,7 +31,7 @@ class ResNetDescriptor(torch.nn.Module):
             raise ValueError(f"Unsupported backbone: {backbone_name}")
 
         if aggregation == "netvlad":
-            self.netvlad = NetVLAD(dim=self.output_dim, num_clusters=64)
+            self.netvlad = NetVLAD(dim=self.output_dim)
             # NetVLAD outputs K * features size
             self.output_dim = 64 * self.output_dim
 
