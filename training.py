@@ -251,7 +251,7 @@ def train(args, device):
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(
                 device_type=device.type,
-                dtype=torch.float16,
+                dtype=torch.float32,
                 enabled=device.type == "cuda",
             ):
                 descriptors = model(images)
