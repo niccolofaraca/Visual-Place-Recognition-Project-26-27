@@ -162,3 +162,37 @@ assert model_truncated.output_dim == descriptors_truncated.shape[1], \
     "Incorrect truncated backbone output_dim"
 
 print("Output dimensionality is consistent")
+
+print("\nTesting partial fine-tuning")
+
+for truncate in (False, True):
+    partial_model = ResNetDescriptor(
+        backbone_name="resnet18",
+        aggregation="avg",
+        pretrained=False,
+        backbone_training="partial",
+        truncate=truncate,
+    )
+
+    expected_layer = "layer3" if truncate else "layer4"
+    expected_dim = 256 if truncate else 512
+
+    for name, parameter in partial_model.named_parameters():
+        expected_trainable = name.startswith(f"backbone.{expected_layer}.")
+        assert parameter.requires_grad == expected_trainable, name
+
+    with torch.no_grad():
+        descriptors = partial_model(torch.randn(2, 3, 224, 224))
+
+    assert descriptors.shape == (2, expected_dim)
+
+    trainable_parameters = sum(
+        p.numel() for p in partial_model.parameters()
+        if p.requires_grad
+    )
+
+    print(f"Truncated: {truncate}")
+    print(f"Trainable stage: {expected_layer}")
+    print(f"Trainable parameters: {trainable_parameters}")
+    print(f"Descriptor shape: {descriptors.shape}")
+    print("Partial fine-tuning configuration: OK")

@@ -13,7 +13,7 @@ class ResNetDescriptor(torch.nn.Module):
         truncate=False,
     ):
         super().__init__()
-        if backbone_training not in {"frozen", "full"}:
+        if backbone_training not in {"frozen", "partial", "full"}:
             raise ValueError(f"Unsupported backbone training mode: {backbone_training}")
         if aggregation not in {"gem", "avg"}:
             raise ValueError(f"Unsupported aggregation: {aggregation}")
@@ -36,6 +36,12 @@ class ResNetDescriptor(torch.nn.Module):
         self.truncate = truncate
         for parameter in self.backbone.parameters():
             parameter.requires_grad_(backbone_training == "full")
+
+        if backbone_training == "partial":
+            last_layer = self.backbone.layer3 if truncate else self.backbone.layer4
+
+            for parameter in last_layer.parameters():
+                parameter.requires_grad_(True)
 
     def forward(self, images):
         features = self.extract_features(images)
