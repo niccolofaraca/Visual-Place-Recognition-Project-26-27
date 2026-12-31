@@ -11,6 +11,7 @@ from itertools import product
 SEARCH_CONFIG = TRAIN_CONFIG.copy()
 
 SEARCH_CONFIG.update({
+    "aggregation": "gem",
     "truncate": False,
     "backbone_training": "full",
     "epochs": 10,
@@ -54,6 +55,12 @@ def parse_search_args():
         type=float,
         choices=GRID_WEIGHT_DECAYS,
         default=SEARCH_CONFIG["weight_decay"]
+    )
+
+    parser.add_argument(
+        "--aggregation",
+        choices=("avg", "gem"),
+        default=SEARCH_CONFIG["aggregation"]
     )
 
     search_group = parser.add_mutually_exclusive_group()
@@ -162,8 +169,8 @@ def parse_search_args():
     return arguments
 
 
-def grid_experiment_name(learning_rate, weight_decay, batch_size=TRAIN_CONFIG["batch_size"], images_per_place=TRAIN_CONFIG["images_per_place"], similarity_margin=TRAIN_CONFIG["similarity_margin"]):
-    experiment_name = f"resnet18_full_full_gap_lr_{learning_rate:g}"
+def grid_experiment_name(learning_rate, weight_decay, batch_size=TRAIN_CONFIG["batch_size"], images_per_place=TRAIN_CONFIG["images_per_place"], similarity_margin=TRAIN_CONFIG["similarity_margin"], aggregation=SEARCH_CONFIG["aggregation"]):
+    experiment_name = f"resnet18_full_full_{aggregation}_lr_{learning_rate:g}"
 
     if weight_decay != TRAIN_CONFIG["weight_decay"]:
         experiment_name += f"_wd_{weight_decay:g}"
@@ -181,6 +188,7 @@ def run_single_experiment(arguments, learning_rate, weight_decay, batch_size, im
     experiment_configuration = SEARCH_CONFIG.copy()
 
     experiment_configuration.update({
+        "aggregation": arguments.aggregation,
         "learning_rate": learning_rate,
         "weight_decay": weight_decay,
         "batch_size": batch_size,
