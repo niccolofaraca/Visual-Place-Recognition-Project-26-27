@@ -41,10 +41,10 @@ class ResNetDescriptor(torch.nn.Module):
             parameter.requires_grad_(backbone_training == "full")
 
         if backbone_training == "partial":
-                    last_layer = self.backbone.layer3 if truncate else self.backbone.layer4
+            last_layer = self.backbone.layer3 if truncate else self.backbone.layer4
         
-                    for parameter in last_layer.parameters():
-                        parameter.requires_grad_(True)
+            for parameter in last_layer.parameters():
+                parameter.requires_grad_(True)
 
     @property
     def p(self):
