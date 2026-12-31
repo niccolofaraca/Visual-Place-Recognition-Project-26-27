@@ -36,7 +36,6 @@ def checkpoint_setup():
     images = torch.rand(2, 3, 224, 224)
     return args, model, optimizer, scaler, images
 
-
 def test_checkpoint_saves_metadata(tmp_path: Path, checkpoint_setup):
     args, model, optimizer, scaler, _ = checkpoint_setup
     checkpoint_path = tmp_path / "checkpoint.pt"

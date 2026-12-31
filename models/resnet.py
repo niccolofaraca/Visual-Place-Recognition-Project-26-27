@@ -15,7 +15,7 @@ class ResNetDescriptor(torch.nn.Module):
         truncate=False,
     ):
         super().__init__()
-        if backbone_training not in {"frozen", "full"}:
+        if backbone_training not in {"frozen", "partial", "full"}:
             raise ValueError(f"Unsupported backbone training mode: {backbone_training}")
         if aggregation not in {"gem", "avg"}:
             raise ValueError(f"Unsupported aggregation: {aggregation}")
@@ -40,12 +40,19 @@ class ResNetDescriptor(torch.nn.Module):
         for parameter in self.backbone.parameters():
             parameter.requires_grad_(backbone_training == "full")
 
+        if backbone_training == "partial":
+                    last_layer = self.backbone.layer3 if truncate else self.backbone.layer4
+        
+                    for parameter in last_layer.parameters():
+                        parameter.requires_grad_(True)
+
     @property
     def p(self):
         """Return the learnable GeM pooling exponent when using GeM aggregation."""
         if self.gem is None:
             raise AttributeError("Parameter 'p' is only available when aggregation='gem'.")
         return self.gem.p
+        
 
     def forward(self, images):
         features = self.extract_features(images)

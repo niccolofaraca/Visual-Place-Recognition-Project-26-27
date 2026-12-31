@@ -243,3 +243,25 @@ def test_gem_parameter_p_learnability_and_gradient_flow(images):
     assert model.p.grad.abs().item() > 1e-6, (
         "GeM parameter p gradient is unexpectedly near zero"
     )
+
+def test_partial_fine_tuning():
+    for truncate in (False, True):
+        partial_model = ResNetDescriptor(
+            backbone_name="resnet18",
+            aggregation="avg",
+            pretrained=False,
+            backbone_training="partial",
+            truncate=truncate,
+        )
+
+        expected_layer = "layer3" if truncate else "layer4"
+        expected_dim = 256 if truncate else 512
+
+        for name, parameter in partial_model.named_parameters():
+            expected_trainable = name.startswith(f"backbone.{expected_layer}.")
+            assert parameter.requires_grad == expected_trainable, name
+
+        with torch.no_grad():
+            descriptors = partial_model(torch.randn(2, 3, 224, 224))
+
+        assert descriptors.shape == (2, expected_dim)
